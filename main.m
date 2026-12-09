@@ -106,8 +106,20 @@ static NSString *duration(NSInteger s){return [NSString stringWithFormat:@"%02ld
 - (void)tileAction:(UIButton *)b {
     NSInteger i=b.tag/10,action=b.tag%10;if(i>=(NSInteger)self.model.tiles.count)return;NSString *name=self.model.tiles[i][@"name"];
     if(action==0)[self.model moveTile:name by:-1];else if(action==1)[self.model moveTile:name by:1];else if(action==2)[self.model removeTile:name];
-    else {UIAlertController *a=[self alert:@"Tile size" message:nil];for(NSInteger w=1;w<=2;w++)for(NSInteger h=1;h<=2;h++)
-        [a addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%ld × %ld",(long)w,(long)h] style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){[self.model resizeTile:name width:w height:h];[self rebuild];}]];[self cancel:a];[self show:a];return;}
+    else {
+        UIAlertController *a=[self alert:@"Tile size" message:nil];
+        for(NSInteger w=1;w<=2;w++) {
+            for(NSInteger h=1;h<=2;h++) {
+                [a addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%ld × %ld",(long)w,(long)h] style:UIAlertActionStyleDefault handler:^(UIAlertAction *x){
+                    [self.model resizeTile:name width:w height:h];
+                    [self rebuild];
+                }]];
+            }
+        }
+        [self cancel:a];
+        [self show:a];
+        return;
+    }
     [self rebuild];
 }
 - (void)resize:(UIPanGestureRecognizer *)pan {
