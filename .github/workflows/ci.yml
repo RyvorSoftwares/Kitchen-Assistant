@@ -1,0 +1,188 @@
+name: Kitchen compatibility
+on:
+  push:
+    branches: [Development]
+  pull_request:
+    branches: [Development, Release]
+    types: [opened, synchronize, reopened, closed]
+  workflow_dispatch:
+  schedule:
+    - cron: '43 3 * * 0'
+permissions:
+  contents: read
+concurrency:
+  group: kitchen-${{ github.workflow }}-${{ github.event_name == 'schedule' && 'maintenance' || github.ref }}-${{ github.event.action == 'closed' && github.run_id || 'ci' }}
+  cancel-in-progress: false
+env:
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  mac-native:
+    if: (github.event_name != 'schedule' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && (github.event.action != 'closed' || (github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'Release' && github.event.pull_request.head.ref == 'Development' && github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: [self-hosted, macOS]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          clean: true
+      - name: Prepare
+        run: |
+          export LIK_JOB_DIR="$RUNNER_TEMP/lik-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+          echo "LIK_JOB_DIR=$LIK_JOB_DIR" >> "$GITHUB_ENV"
+          python3 vendor/Legacy-iOS-Kit/scripts/runner_cleanup.py prepare
+      - name: Native model tests
+        run: |
+          xcrun --sdk macosx clang -fobjc-arc -fblocks -Wall -I. -Ivendor/Legacy-iOS-Kit/include KitchenModel.m vendor/Legacy-iOS-Kit/src/LIKCore.m tests/model_tests.m -framework Foundation -o "$LIK_JOB_DIR/model-tests"
+          "$LIK_JOB_DIR/model-tests"
+      - name: Cleanup
+        if: always()
+        run: |
+          if [ -f vendor/Legacy-iOS-Kit/scripts/runner_cleanup.py ]; then
+            export LIK_JOB_DIR="$RUNNER_TEMP/lik-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+            python3 vendor/Legacy-iOS-Kit/scripts/runner_cleanup.py finish
+          fi
+  armv7-smoke:
+    if: (github.event_name != 'schedule' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && (github.event.action != 'closed' || (github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'Release' && github.event.pull_request.head.ref == 'Development' && github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: [self-hosted, Linux]
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          clean: true
+      - name: Prepare
+        run: |
+          export LIK_JOB_DIR="$RUNNER_TEMP/lik-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+          echo "LIK_JOB_DIR=$LIK_JOB_DIR" >> "$GITHUB_ENV"
+          python3 vendor/Legacy-iOS-Kit/scripts/runner_cleanup.py prepare
+      - name: Toolchain
+        run: bash vendor/Legacy-iOS-Kit/scripts/setup_linux.sh
+      - name: Build and verify
+        run: |
+          mkdir -p "$LIK_JOB_DIR/source/vendor/Legacy-iOS-Kit"
+          git archive HEAD | tar -x -C "$LIK_JOB_DIR/source"
+          if [ "$GITHUB_REF" = refs/heads/Release ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            sed -i -E "s/^(Version: .*)$/\1+r${GITHUB_RUN_NUMBER}/" "$LIK_JOB_DIR/source/control"
+          fi
+          make -C "$LIK_JOB_DIR/source" package FINALPACKAGE=1 THEOS_PACKAGE_FORMAT=deb THEOS_PACKAGE_COMPRESSION=gzip
+          python3 vendor/Legacy-iOS-Kit/scripts/verify_package.py "$LIK_JOB_DIR"/source/packages/*.deb --package uk.co.ryvor.kitchenassistant --app KitchenAssistant
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KitchenAssistant-iphoneos-arm
+          path: ${{ env.LIK_JOB_DIR }}/source/packages/*.deb
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: error
+      - name: Cleanup
+        if: always()
+        run: |
+          if [ -f vendor/Legacy-iOS-Kit/scripts/runner_cleanup.py ]; then
+            export LIK_JOB_DIR="$RUNNER_TEMP/lik-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+            python3 vendor/Legacy-iOS-Kit/scripts/runner_cleanup.py finish
+          fi
+  weekly-disk:
+    if: github.event_name == 'schedule'
+    strategy:
+      matrix:
+        os: [Linux, macOS]
+      fail-fast: false
+    runs-on: [self-hosted, "${{ matrix.os }}"]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 vendor/Legacy-iOS-Kit/scripts/runner_cleanup.py sweep
+  weekly-actions-cleanup:
+    if: github.event_name == 'schedule'
+    runs-on: [self-hosted, Linux]
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/prune_runs.py
+
+  publish-release:
+    if: github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'Release' && github.event.pull_request.head.ref == 'Development' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: [mac-native, armv7-smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: KitchenAssistant-iphoneos-arm
+          path: package
+      - name: Create versioned GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(package/*.deb)
+          test "${#files[@]}" -eq 1
+          deb="${files[0]}"
+          test "$(dpkg-deb -f "$deb" Package)" = uk.co.ryvor.kitchenassistant
+          test "$(dpkg-deb -f "$deb" Architecture)" = iphoneos-arm
+          version="$(dpkg-deb -f "$deb" Version)"
+          tag="v$version"
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+            rm -f package/*
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir package --pattern '*.deb'
+          else
+            previous="$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty')"
+            args=()
+            if [ -n "$previous" ]; then args+=(--notes-start-tag "$previous"); fi
+            gh release create "$tag" package/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Kitchen Assistant $version" --generate-notes "${args[@]}"
+          fi
+      - name: Publish release assets to Zebra
+        env:
+          GH_TOKEN: ${{ secrets.ZEBRA_REPO_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(package/*.deb)
+          test "${#files[@]}" -eq 1
+          deb="$(realpath "${files[0]}")"
+          test "$(dpkg-deb -f "$deb" Package)" = uk.co.ryvor.kitchenassistant
+          test "$(dpkg-deb -f "$deb" Architecture)" = iphoneos-arm
+          test "v$(dpkg-deb -f "$deb" Version)" = "$RELEASE_TAG"
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::ZEBRA_REPO_TOKEN missing; GitHub release exists, Zebra was not updated."
+            exit 1
+          fi
+          name="$(basename "$deb")"
+          gh auth setup-git
+          for attempt in 1 2 3 4 5; do
+            target="$RUNNER_TEMP/zebra-$attempt"
+            gh repo clone RyvorSoftwares/Zebra-Repo "$target" -- --depth 1 --branch main
+            if [ -e "$target/debs/$name" ]; then
+              cmp "$deb" "$target/debs/$name" || { echo "::error::Package version already exists with different bytes"; exit 1; }
+            else
+              cp "$deb" "$target/debs/$name"
+            fi
+            (
+              cd "$target" || exit 1
+              python3 scripts/build.py || exit 1
+              git config user.name "Ryvor Release CI" || exit 1
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com" || exit 1
+              git add "debs/$name" || exit 1
+              if git diff --cached --quiet; then exit 0; fi
+              git commit -m "Publish Kitchen Assistant $RELEASE_TAG" || exit 1
+              git push origin HEAD:main
+            ) && exit 0
+            sleep "$((attempt * 3))"
+          done
+          echo "::error::Could not publish to Zebra after five attempts."
+          exit 1
