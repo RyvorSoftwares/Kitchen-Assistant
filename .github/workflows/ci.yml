@@ -21,8 +21,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          token: ${{ secrets.LEGACY_IOS_KIT_TOKEN || github.token }}
-          submodules: recursive
           persist-credentials: false
           clean: true
       - name: Prepare
@@ -48,8 +46,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          token: ${{ secrets.LEGACY_IOS_KIT_TOKEN || github.token }}
-          submodules: recursive
           persist-credentials: false
           clean: true
       - name: Prepare
@@ -63,7 +59,6 @@ jobs:
         run: |
           mkdir -p "$LIK_JOB_DIR/source/vendor/Legacy-iOS-Kit"
           git archive HEAD | tar -x -C "$LIK_JOB_DIR/source"
-          git -C vendor/Legacy-iOS-Kit archive HEAD | tar -x -C "$LIK_JOB_DIR/source/vendor/Legacy-iOS-Kit"
           make -C "$LIK_JOB_DIR/source" package FINALPACKAGE=1 THEOS_PACKAGE_FORMAT=deb THEOS_PACKAGE_COMPRESSION=gzip
           python3 vendor/Legacy-iOS-Kit/scripts/verify_package.py "$LIK_JOB_DIR"/source/packages/*.deb --package uk.co.ryvor.kitchenassistant --app KitchenAssistant
       - uses: actions/upload-artifact@v4
@@ -91,7 +86,63 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          token: ${{ secrets.LEGACY_IOS_KIT_TOKEN || github.token }}
-          submodules: recursive
           persist-credentials: false
       - run: python3 vendor/Legacy-iOS-Kit/scripts/runner_cleanup.py sweep
+  publish-zebra:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
+    needs: [mac-native, armv7-smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: KitchenAssistant-iphoneos-arm
+          path: package
+      - name: Publish verified package
+        env:
+          GH_TOKEN: ${{ secrets.ZEBRA_REPO_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(package/*.deb)
+          test "${#files[@]}" -eq 1
+          deb="${files[0]}"
+          test "$(dpkg-deb -f "$deb" Package)" = uk.co.ryvor.kitchenassistant
+          test "$(dpkg-deb -f "$deb" Architecture)" = iphoneos-arm
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::ZEBRA_REPO_TOKEN required for publication; verified artifact is available."
+            exit 1
+          fi
+          gh repo clone RyvorSoftwares/Zebra-Repo "$RUNNER_TEMP/zebra"
+          name="$(basename "$deb")"
+          if [ -e "$RUNNER_TEMP/zebra/debs/$name" ]; then
+            cmp "$deb" "$RUNNER_TEMP/zebra/debs/$name" || { echo "::error::Version already published with different bytes; increment version."; exit 1; }
+          else
+            cp "$deb" "$RUNNER_TEMP/zebra/debs/$name"
+          fi
+          cd "$RUNNER_TEMP/zebra"
+          python3 scripts/build.py
+          git config user.name "Kitchen Assistant CI"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "debs/$name"
+          if ! git diff --cached --quiet; then
+            git commit -m "Publish verified Kitchen Assistant package"
+            gh auth setup-git
+            git pull --rebase origin main
+            git push origin main
+          fi
+  weekly-actions-cleanup:
+    if: github.event_name == 'schedule'
+    runs-on: [self-hosted, Linux]
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/prune_runs.py

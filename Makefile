@@ -6,7 +6,7 @@ APPLICATION_NAME = KitchenAssistant
 LIK_MODULES = Core
 include vendor/Legacy-iOS-Kit/kit.mk
 KitchenAssistant_FILES = main.m KitchenModel.m $(LIK_FILES)
-KitchenAssistant_FRAMEWORKS = UIKit Foundation MediaPlayer AudioToolbox
+KitchenAssistant_FRAMEWORKS = UIKit Foundation MediaPlayer AudioToolbox QuartzCore
 KitchenAssistant_CFLAGS = $(LIK_CFLAGS) -marm -fno-optimize-sibling-calls
 KitchenAssistant_LDFLAGS = -lc++
 KitchenAssistant_INSTALL_PATH = /Applications
