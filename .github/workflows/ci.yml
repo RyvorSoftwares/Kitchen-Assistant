@@ -1,4 +1,5 @@
 name: Kitchen compatibility
+run-name: Kitchen compatibility · ${{ github.event_name }} · ${{ github.ref_name }}
 on:
   push:
     branches: [Development]
@@ -11,7 +12,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: kitchen-${{ github.workflow }}-${{ github.event_name == 'schedule' && 'maintenance' || github.ref }}-${{ github.event.action == 'closed' && github.run_id || 'ci' }}
+  # Push CI, PR validation, maintenance and release promotion cannot cancel each other.
+  group: kitchen-${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'schedule' && 'maintenance' || github.ref }}-${{ github.event.action == 'closed' && github.run_id || 'ci' }}
   cancel-in-progress: false
 env:
   PYTHONDONTWRITEBYTECODE: '1'
