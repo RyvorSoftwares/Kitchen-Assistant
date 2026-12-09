@@ -1,0 +1,97 @@
+name: Kitchen compatibility
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '43 3 * * 0'
+permissions:
+  contents: read
+concurrency:
+  group: kitchen-${{ github.workflow }}-${{ github.event_name == 'schedule' && 'maintenance' || github.ref }}
+  cancel-in-progress: true
+env:
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  mac-native:
+    if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: [self-hosted, macOS]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.LEGACY_IOS_KIT_TOKEN || github.token }}
+          submodules: recursive
+          persist-credentials: false
+          clean: true
+      - name: Prepare
+        run: |
+          export LIK_JOB_DIR="$RUNNER_TEMP/lik-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+          echo "LIK_JOB_DIR=$LIK_JOB_DIR" >> "$GITHUB_ENV"
+          python3 vendor/Legacy-iOS-Kit/scripts/runner_cleanup.py prepare
+      - name: Native model tests
+        run: |
+          xcrun --sdk macosx clang -fobjc-arc -fblocks -Wall -I. -Ivendor/Legacy-iOS-Kit/include KitchenModel.m vendor/Legacy-iOS-Kit/src/LIKCore.m tests/model_tests.m -framework Foundation -o "$LIK_JOB_DIR/model-tests"
+          "$LIK_JOB_DIR/model-tests"
+      - name: Cleanup
+        if: always()
+        run: |
+          if [ -f vendor/Legacy-iOS-Kit/scripts/runner_cleanup.py ]; then
+            export LIK_JOB_DIR="$RUNNER_TEMP/lik-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+            python3 vendor/Legacy-iOS-Kit/scripts/runner_cleanup.py finish
+          fi
+  armv7-smoke:
+    if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: [self-hosted, Linux]
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.LEGACY_IOS_KIT_TOKEN || github.token }}
+          submodules: recursive
+          persist-credentials: false
+          clean: true
+      - name: Prepare
+        run: |
+          export LIK_JOB_DIR="$RUNNER_TEMP/lik-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+          echo "LIK_JOB_DIR=$LIK_JOB_DIR" >> "$GITHUB_ENV"
+          python3 vendor/Legacy-iOS-Kit/scripts/runner_cleanup.py prepare
+      - name: Toolchain
+        run: bash vendor/Legacy-iOS-Kit/scripts/setup_linux.sh
+      - name: Build and verify
+        run: |
+          mkdir -p "$LIK_JOB_DIR/source/vendor/Legacy-iOS-Kit"
+          git archive HEAD | tar -x -C "$LIK_JOB_DIR/source"
+          git -C vendor/Legacy-iOS-Kit archive HEAD | tar -x -C "$LIK_JOB_DIR/source/vendor/Legacy-iOS-Kit"
+          make -C "$LIK_JOB_DIR/source" package FINALPACKAGE=1 THEOS_PACKAGE_FORMAT=deb THEOS_PACKAGE_COMPRESSION=gzip
+          python3 vendor/Legacy-iOS-Kit/scripts/verify_package.py "$LIK_JOB_DIR"/source/packages/*.deb --package uk.co.ryvor.kitchenassistant --app KitchenAssistant
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KitchenAssistant-iphoneos-arm
+          path: ${{ env.LIK_JOB_DIR }}/source/packages/*.deb
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: error
+      - name: Cleanup
+        if: always()
+        run: |
+          if [ -f vendor/Legacy-iOS-Kit/scripts/runner_cleanup.py ]; then
+            export LIK_JOB_DIR="$RUNNER_TEMP/lik-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+            python3 vendor/Legacy-iOS-Kit/scripts/runner_cleanup.py finish
+          fi
+  weekly-disk:
+    if: github.event_name == 'schedule'
+    strategy:
+      matrix:
+        os: [Linux, macOS]
+      fail-fast: false
+    runs-on: [self-hosted, "${{ matrix.os }}"]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.LEGACY_IOS_KIT_TOKEN || github.token }}
+          submodules: recursive
+          persist-credentials: false
+      - run: python3 vendor/Legacy-iOS-Kit/scripts/runner_cleanup.py sweep

@@ -1,0 +1,8 @@
+Package: uk.co.ryvor.kitchenassistant
+Name: Kitchen Assistant
+Version: 0.1.0
+Architecture: iphoneos-arm
+Description: Offline modular kitchen dashboard for legacy iPad.
+Maintainer: Ryvor Softwares
+Section: Applications
+Depends: firmware (>= 9.0), firmware (<< 11.0)
