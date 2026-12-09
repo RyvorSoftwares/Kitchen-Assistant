@@ -14,7 +14,7 @@ permissions:
 concurrency:
   # Push CI, PR validation, maintenance and release promotion cannot cancel each other.
   group: hosted-first-${{ github.event_name }}-kitchen-${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'schedule' && 'maintenance' || github.ref }}-${{ github.event.action == 'closed' && github.run_id || 'ci' }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref == 'refs/heads/Development' }}
 env:
   PYTHONDONTWRITEBYTECODE: '1'
 jobs:
@@ -109,7 +109,7 @@ jobs:
           if [ "$GITHUB_REF" = refs/heads/Release ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             sed -i -E "s/^(Version: .*)$/\1+r${GITHUB_RUN_NUMBER}/" "$LIK_JOB_DIR/source/control"
           fi
-          make -C "$LIK_JOB_DIR/source" package FINALPACKAGE=1 THEOS_PACKAGE_FORMAT=deb THEOS_PACKAGE_COMPRESSION=gzip
+          make -C "$LIK_JOB_DIR/source" package messages=yes FINALPACKAGE=1 THEOS_PACKAGE_FORMAT=deb THEOS_PACKAGE_COMPRESSION=gzip
           python3 vendor/Legacy-iOS-Kit/scripts/verify_package.py "$LIK_JOB_DIR"/source/packages/*.deb --package uk.co.ryvor.kitchenassistant --app KitchenAssistant
       - uses: actions/upload-artifact@v4
         with:
@@ -154,7 +154,7 @@ jobs:
           if [ "$GITHUB_REF" = refs/heads/Release ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             sed -i -E "s/^(Version: .*)$/\1+r${GITHUB_RUN_NUMBER}/" "$LIK_JOB_DIR/source/control"
           fi
-          make -C "$LIK_JOB_DIR/source" package FINALPACKAGE=1 THEOS_PACKAGE_FORMAT=deb THEOS_PACKAGE_COMPRESSION=gzip
+          make -C "$LIK_JOB_DIR/source" package messages=yes FINALPACKAGE=1 THEOS_PACKAGE_FORMAT=deb THEOS_PACKAGE_COMPRESSION=gzip
           python3 vendor/Legacy-iOS-Kit/scripts/verify_package.py "$LIK_JOB_DIR"/source/packages/*.deb --package uk.co.ryvor.kitchenassistant --app KitchenAssistant
       - uses: actions/upload-artifact@v4
         with:
